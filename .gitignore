@@ -1,0 +1,33 @@
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Dataset original - do not upload to GitHub
+data/raw/*
+!data/raw/.gitkeep
+
+# Generated data
+data/processed/*
+data/rejected/*
+data/sample/*
+
+
+# Keep folder structure in Git
+!data/processed/.gitkeep
+!data/rejected/.gitkeep
+!data/sample/.gitkeep
+
+
+# Spark
+spark-warehouse/
+metastore_db/
+derby.log/
+
+# IDE and OS
+.vscode/
+.DS_Store
+Thumbs.db
