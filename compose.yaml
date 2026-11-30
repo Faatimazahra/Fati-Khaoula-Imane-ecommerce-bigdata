@@ -1,0 +1,218 @@
+
+# ==========================================================
+# BIG DATA & NOSQL PROJECT - ECOMMERCE
+# Jupyter + Hadoop + YARN + MongoDB Sharded Cluster
+# + Streamlit Dashboard
+# ==========================================================
+
+name: bigdata-nosql
+
+# ----------------------------------------------------------
+# COMMON HADOOP CONFIGURATION
+# ----------------------------------------------------------
+
+x-hadoop: &hadoop
+  image: apache/hadoop:3.5.0
+  env_file:
+    - ./hadoop/hadoop.env
+  profiles:
+    - hadoop
+  networks:
+    - cluster
+  volumes:
+    - ./core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+    - ./hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+
+services:
+
+  # ========================================================
+  # 1. JUPYTER + PYSPARK
+  # ========================================================
+
+  jupyter:
+    image: quay.io/jupyter/pyspark-notebook:latest
+    profiles:
+      - socle
+    ports:
+      - "8888:8888"
+    mem_limit: 2g
+    memswap_limit: 2g
+    volumes:
+      - ./:/home/jovyan/work
+    command:
+      - start-notebook.py
+      - --IdentityProvider.token=
+      - --ServerApp.root_dir=/home/jovyan/work
+    networks:
+      - cluster
+
+  # ========================================================
+  # 2. HADOOP - HDFS
+  # ========================================================
+
+  namenode:
+    <<: *hadoop
+    hostname: namenode
+    command: ["hdfs", "namenode"]
+    ports:
+      - "9870:9870"
+    environment:
+      ENSURE_NAMENODE_DIR: "/tmp/hadoop-hadoop/dfs/name"
+    volumes:
+      - ./core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+      - ./data:/data
+      - ./tp:/tp
+
+  datanode:
+    <<: *hadoop
+    command: ["hdfs", "datanode"]
+    deploy:
+      replicas: 4
+
+  # ========================================================
+  # 3. HADOOP - YARN
+  # ========================================================
+
+  resourcemanager:
+    <<: *hadoop
+    hostname: resourcemanager
+    command: ["yarn", "resourcemanager"]
+    ports:
+      - "8088:8088"
+
+  nodemanager:
+    <<: *hadoop
+    command: ["yarn", "nodemanager"]
+    deploy:
+      replicas: 2
+
+  # ========================================================
+  # 4. MONGODB - CONFIG SERVER
+  # ========================================================
+
+  configsvr:
+    image: mongo:7.0
+    profiles:
+      - nosql
+    command:
+      - mongod
+      - --configsvr
+      - --replSet
+      - configRS
+      - --port
+      - "27019"
+      - --bind_ip_all
+    volumes:
+      - config-data:/data/configdb
+    networks:
+      - cluster
+    restart: unless-stopped
+
+  # ========================================================
+  # 5. MONGODB - SHARD 1
+  # ========================================================
+
+  shard1:
+    image: mongo:7.0
+    profiles:
+      - nosql
+    command:
+      - mongod
+      - --shardsvr
+      - --replSet
+      - shard1RS
+      - --port
+      - "27018"
+      - --bind_ip_all
+    volumes:
+      - shard1-data:/data/db
+    networks:
+      - cluster
+    restart: unless-stopped
+
+  # ========================================================
+  # 6. MONGODB - SHARD 2
+  # ========================================================
+
+  shard2:
+    image: mongo:7.0
+    profiles:
+      - nosql
+    command:
+      - mongod
+      - --shardsvr
+      - --replSet
+      - shard2RS
+      - --port
+      - "27018"
+      - --bind_ip_all
+    volumes:
+      - shard2-data:/data/db
+    networks:
+      - cluster
+    restart: unless-stopped
+
+  # ========================================================
+  # 7. MONGODB - MONGOS ROUTER
+  # ========================================================
+
+  mongos:
+    image: mongo:7.0
+    profiles:
+      - nosql
+    command:
+      - mongos
+      - --configdb
+      - configRS/configsvr:27019
+      - --bind_ip_all
+      - --port
+      - "27017"
+    ports:
+      - "27017:27017"
+    depends_on:
+      - configsvr
+      - shard1
+      - shard2
+    networks:
+      - cluster
+    restart: unless-stopped
+
+  # ========================================================
+  # 8. STREAMLIT DASHBOARD
+  # ========================================================
+
+  dashboard:
+    image: python:3.11-slim
+    profiles:
+      - nosql
+    working_dir: /app
+    volumes:
+      - ./dashboard:/app
+    command: >
+      sh -c "pip install --no-cache-dir -r requirements.txt &&
+             streamlit run app.py --server.address=0.0.0.0"
+    ports:
+      - "8501:8501"
+    depends_on:
+      - mongos
+    networks:
+      - cluster
+    restart: unless-stopped
+
+# ==========================================================
+# 9. NETWORK
+# ==========================================================
+
+networks:
+  cluster:
+    name: bigdata-nosql_cluster
+
+# ==========================================================
+# 10. PERSISTENT VOLUMES
+# ==========================================================
+
+volumes:
+  config-data:
+  shard1-data:
+  shard2-data:
